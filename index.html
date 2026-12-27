@@ -1,0 +1,1108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Engineering AR Viewer</title>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #10151e;
+      --panel: rgba(16, 21, 30, 0.84);
+      --panel-solid: #171e2b;
+      --line: rgba(255, 255, 255, 0.16);
+      --text: #f7f8fa;
+      --muted: #b3bdc9;
+      --accent: #f97316;
+      --accent-dark: #c2410c;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #ar-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      touch-action: none;
+    }
+
+    #ar-container canvas {
+      touch-action: none;
+    }
+
+    /* Full-screen screens (library, splash, loading, error) */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 24px;
+      background: radial-gradient(circle at top, #1f293b 0%, #0d121a 70%);
+      text-align: center;
+      overflow-y: auto;
+    }
+    .overlay-screen.visible { display: flex; }
+
+    .card-box {
+      width: 100%;
+      max-width: 440px;
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(249, 115, 22, 0.16);
+      color: #fdba74;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      line-height: 1.25;
+    }
+
+    p.sub {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:active { background: var(--accent-dark); }
+
+    .library-list {
+      width: 100%;
+      max-width: 520px;
+      display: grid;
+      gap: 12px;
+      text-align: left;
+      margin-top: 16px;
+    }
+    .library-item {
+      display: block;
+      text-decoration: none;
+      color: var(--text);
+      background: var(--panel-solid);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .library-item:hover { border-color: var(--accent); }
+    .library-item small { color: #fdba74; font-weight: 600; }
+    .library-item strong { display: block; font-size: 16px; margin: 4px 0; }
+    .library-item span { color: var(--muted); font-size: 13px; }
+
+    /* Floating labels */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .part-label {
+      position: fixed;
+      left: 0;
+      top: 0;
+      pointer-events: auto;
+      display: none;
+      padding: 5px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      background: rgba(16, 21, 30, 0.85);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(4px);
+    }
+    .part-label.active {
+      background: var(--accent);
+      border-color: #fff;
+    }
+
+    /* Scanning guide reticle */
+    #scan-guide {
+      position: fixed;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 14px;
+    }
+    #scan-guide.visible { display: flex; }
+    .reticle {
+      width: min(72vw, 300px);
+      aspect-ratio: 4 / 3;
+      border: 2px dashed rgba(255, 255, 255, 0.72);
+      border-radius: 16px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.25);
+    }
+    .scan-pill {
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      backdrop-filter: blur(8px);
+    }
+
+    /* HUD */
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      pointer-events: none;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    }
+    #hud.visible { display: flex; }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .title-chip {
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+      min-width: 0;
+    }
+    .title-chip strong {
+      display: block;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 58vw;
+    }
+    .title-chip span {
+      display: block;
+      font-size: 11px;
+      color: #fdba74;
+    }
+
+    .icon-btn {
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+    .icon-btn.on {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .bottom-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    #part-info {
+      display: none;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid rgba(249, 115, 22, 0.55);
+      backdrop-filter: blur(10px);
+    }
+    #part-info.visible { display: block; }
+    .part-info-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .part-info-head strong { color: #fdba74; font-size: 14px; }
+    #part-info p { margin: 0; font-size: 13px; color: var(--text); line-height: 1.4; }
+
+    .controls-panel {
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(10px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .slider-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 24px;
+    }
+    #explode-val {
+      width: 38px;
+      text-align: right;
+      color: #fdba74;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(255, 255, 255, 0.18);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 12px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #toast {
+      position: fixed;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      display: none;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(16, 21, 30, 0.92);
+      border: 1px solid var(--line);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    #toast.visible { display: block; }
+  </style>
+</head>
+<body>
+
+  <div id="ar-container"></div>
+  <div id="labels-layer"></div>
+
+  <div id="scan-guide">
+    <div class="reticle"></div>
+    <div class="scan-pill">Point camera at the printed card diagram</div>
+  </div>
+
+  <!-- Library screen (shown when URL has no ?card= parameter) -->
+  <div id="library-screen" class="overlay-screen">
+    <div style="width:100%;max-width:520px;">
+      <span class="badge">ENGINEERING AR LIBRARY</span>
+      <h1>Select a 3D Lesson Card</h1>
+      <p class="sub">Choose a model below, or scan a printed QR card with your phone camera.</p>
+      <div id="library-list" class="library-list"></div>
+    </div>
+  </div>
+
+  <!-- Splash screen -->
+  <div id="splash-screen" class="overlay-screen">
+    <div class="card-box">
+      <span id="splash-cat" class="badge">ENGINEERING AR</span>
+      <h1 id="splash-title">Loading…</h1>
+      <p id="splash-summary" class="sub"></p>
+      <button id="btn-start-ar" class="btn btn-primary">Start AR Camera</button>
+      <button id="btn-start-3d" class="btn">Open in 3D Inspect Mode (No Camera)</button>
+    </div>
+  </div>
+
+  <!-- Loading screen -->
+  <div id="loading-screen" class="overlay-screen">
+    <div class="card-box">
+      <div class="spinner"></div>
+      <h1 id="loading-title">Preparing 3D Model…</h1>
+      <p id="loading-sub" class="sub">Please allow camera access if prompted.</p>
+    </div>
+  </div>
+
+  <!-- Error screen -->
+  <div id="error-screen" class="overlay-screen">
+    <div class="card-box">
+      <span class="badge">COULD NOT LOAD</span>
+      <h1>Setup Check Needed</h1>
+      <p id="error-msg" class="sub"></p>
+      <button class="btn btn-primary" onclick="location.reload()">Retry</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <!-- Main Viewer HUD -->
+  <div id="hud">
+    <div class="top-bar">
+      <div class="title-chip">
+        <strong id="hud-title">Model</strong>
+        <span id="hud-mode-label">Card Tracking</span>
+      </div>
+      <button id="btn-home" class="icon-btn">All Cards</button>
+    </div>
+
+    <div class="bottom-stack">
+      <div id="part-info">
+        <div class="part-info-head">
+          <strong id="part-info-name">Part</strong>
+          <button id="btn-close-info" class="icon-btn" style="padding:3px 8px;">Close</button>
+        </div>
+        <p id="part-info-desc"></p>
+      </div>
+
+      <div class="controls-panel">
+        <div class="slider-row">
+          <span>Explode</span>
+          <input id="explode-slider" type="range" min="0" max="100" value="0" />
+          <span id="explode-val">0%</span>
+        </div>
+        <div class="btn-row">
+          <button id="btn-mode" class="icon-btn on">Inspect Mode</button>
+          <button id="btn-labels" class="icon-btn on">Labels: On</button>
+          <button id="btn-reset" class="icon-btn">Reset View</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { MindARThree } from 'mindar-image-three';
+
+    // DOM elements
+    const arContainer = document.getElementById('ar-container');
+    const labelsLayer = document.getElementById('labels-layer');
+    const scanGuide = document.getElementById('scan-guide');
+    const libraryScreen = document.getElementById('library-screen');
+    const libraryList = document.getElementById('library-list');
+    const splashScreen = document.getElementById('splash-screen');
+    const loadingScreen = document.getElementById('loading-screen');
+    const errorScreen = document.getElementById('error-screen');
+    const errorMsg = document.getElementById('error-msg');
+    const hud = document.getElementById('hud');
+    const hudTitle = document.getElementById('hud-title');
+    const hudModeLabel = document.getElementById('hud-mode-label');
+    const partInfo = document.getElementById('part-info');
+    const partInfoName = document.getElementById('part-info-name');
+    const partInfoDesc = document.getElementById('part-info-desc');
+    const explodeSlider = document.getElementById('explode-slider');
+    const explodeVal = document.getElementById('explode-val');
+    const btnMode = document.getElementById('btn-mode');
+    const btnLabels = document.getElementById('btn-labels');
+    const btnReset = document.getElementById('btn-reset');
+    const toastEl = document.getElementById('toast');
+
+    // App state
+    let cardsData = {};
+    let activeCardId = null;
+    let activeCard = null;
+    let hasCameraSession = false;
+    let activeMode = 'card'; // 'card' | 'inspect'
+    let isTargetVisible = false;
+    let labelsOn = true;
+    let selectedPartIndex = -1;
+
+    // Three.js state
+    let mindarThree = null;
+    let renderer = null;
+    let arScene = null;
+    let arCamera = null;
+    let inspectScene = null;
+    let inspectCamera = null;
+    let controls = null;
+    let cardHolder = null;
+    let cardRotGroup = null;
+    let modelPivot = null;
+    let partsList = []; // { object, label, desc, offset, basePos, invMat3, localAnchor, labelEl }
+    let selectableMeshes = [];
+    let cardBaseScale = 0.75;
+    let cardZoom = 1.0;
+    let cardSpinY = 0;
+
+    const originalMaterialState = new WeakMap();
+    const activePointers = new Map();
+    let pointerDownPos = null;
+    let maxDragDist = 0;
+    let lastPinchDist = null;
+    const raycaster = new THREE.Raycaster();
+    const ndcPointer = new THREE.Vector2();
+    const tempVec = new THREE.Vector3();
+
+    const gltfLoader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+    gltfLoader.setDRACOLoader(dracoLoader);
+
+    function showScreen(screenEl) {
+      [libraryScreen, splashScreen, loadingScreen, errorScreen].forEach(el => el.classList.remove('visible'));
+      if (screenEl) screenEl.classList.add('visible');
+    }
+
+    function showError(message) {
+      errorMsg.textContent = message;
+      hud.classList.remove('visible');
+      scanGuide.classList.remove('visible');
+      showScreen(errorScreen);
+    }
+
+    let toastTimer = null;
+    function toast(msg, ms = 2600) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('visible'), ms);
+    }
+
+    function humanizeName(raw) {
+      return (raw || 'Part')
+        .replace(/[_\-]+/g, ' ')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function findObjectByNameFlexible(root, name) {
+      const exact = root.getObjectByName(name);
+      if (exact) return exact;
+      const target = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      let found = null;
+      root.traverse(obj => {
+        if (found || !obj.name) return;
+        const cleaned = obj.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (cleaned === target) found = obj;
+      });
+      return found;
+    }
+
+    function addStudioLights(targetScene, envTex) {
+      if (envTex) targetScene.environment = envTex;
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 1.0);
+      targetScene.add(hemi);
+      const key = new THREE.DirectionalLight(0xffffff, 1.8);
+      key.position.set(2.5, 4, 3);
+      targetScene.add(key);
+      const rim = new THREE.DirectionalLight(0xffedd5, 0.9);
+      rim.position.set(-2.5, 1.5, -2.5);
+      targetScene.add(rim);
+    }
+
+    function objectHasMesh(obj) {
+      let has = false;
+      obj.traverse(child => { if (child.isMesh) has = true; });
+      return has;
+    }
+
+    function buildModelAndParts(gltf, card) {
+      modelPivot = new THREE.Group();
+
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const normScale = 1 / maxDim;
+
+      const normRoot = new THREE.Group();
+      normRoot.scale.setScalar(normScale);
+      normRoot.position.copy(center).multiplyScalar(-normScale);
+      normRoot.add(gltf.scene);
+
+      modelPivot.add(normRoot);
+      modelPivot.updateMatrixWorld(true);
+
+      // Build parts list from cards.json, or auto-detect top-level parts if omitted
+      partsList = [];
+      selectableMeshes = [];
+      labelsLayer.innerHTML = '';
+
+      const configuredParts = Array.isArray(card.parts) ? card.parts : [];
+      if (configuredParts.length > 0) {
+        configuredParts.forEach(p => {
+          const obj = findObjectByNameFlexible(gltf.scene, p.mesh);
+          if (!obj) {
+            console.warn(`Part "${p.mesh}" not found in ${card.model}. Use helper.html to verify exact names.`);
+            return;
+          }
+          const offset = Array.isArray(p.explode) ? p.explode : [0, 0, 0];
+          registerPart(obj, p.label || humanizeName(p.mesh), p.desc || 'Tap Explode to separate this assembly.', offset);
+        });
+      }
+
+      // Fallback auto-radial explode if no configured parts matched
+      if (partsList.length === 0) {
+        let candidates = gltf.scene.children.filter(objectHasMesh);
+        if (candidates.length === 1 && candidates[0].children.filter(objectHasMesh).length > 1) {
+          candidates = candidates[0].children.filter(objectHasMesh);
+        }
+        candidates.forEach(obj => {
+          const pBox = new THREE.Box3().setFromObject(obj);
+          const pCenter = pBox.getCenter(new THREE.Vector3());
+          const dir = pCenter.lengthSq() > 0.0001
+            ? pCenter.clone().normalize().multiplyScalar(0.38)
+            : new THREE.Vector3(0, 0.25, 0);
+          registerPart(obj, humanizeName(obj.name), 'Auto-detected component. Use helper.html to customize labels and explode direction.', [dir.x, dir.y, dir.z]);
+        });
+      }
+
+      applyExplode(0);
+    }
+
+    function registerPart(obj, label, desc, offsetArr) {
+      const partIdx = partsList.length;
+      const basePos = obj.position.clone();
+      const invParent = new THREE.Matrix4().copy(obj.parent.matrixWorld).invert();
+      const invMat3 = new THREE.Matrix3().setFromMatrix4(invParent);
+
+      const partBox = new THREE.Box3().setFromObject(obj);
+      const pivotCenter = partBox.getCenter(new THREE.Vector3());
+      const localAnchor = obj.worldToLocal(pivotCenter.clone());
+
+      obj.traverse(child => {
+        if (child.isMesh) {
+          child.userData.partIndex = partIdx;
+          selectableMeshes.push(child);
+        }
+      });
+
+      const labelEl = document.createElement('button');
+      labelEl.className = 'part-label';
+      labelEl.textContent = label;
+      labelEl.addEventListener('click', e => {
+        e.stopPropagation();
+        selectPart(partIdx);
+      });
+      labelsLayer.appendChild(labelEl);
+
+      partsList.push({
+        object: obj,
+        label,
+        desc,
+        offset: new THREE.Vector3(offsetArr[0] || 0, offsetArr[1] || 0, offsetArr[2] || 0),
+        basePos,
+        invMat3,
+        localAnchor,
+        labelEl
+      });
+    }
+
+    function applyExplode(factor) {
+      const delta = new THREE.Vector3();
+      partsList.forEach(p => {
+        delta.copy(p.offset).applyMatrix3(p.invMat3);
+        p.object.position.copy(p.basePos).addScaledVector(delta, factor);
+      });
+    }
+
+    function setMeshHighlight(obj, on) {
+      obj.traverse(child => {
+        if (!child.isMesh || !child.material) return;
+        if (!child.userData._matCloned) {
+          child.material = Array.isArray(child.material)
+            ? child.material.map(m => m.clone())
+            : child.material.clone();
+          child.userData._matCloned = true;
+        }
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach(mat => {
+          if (!('emissive' in mat)) return;
+          if (!originalMaterialState.has(mat)) {
+            originalMaterialState.set(mat, {
+              color: mat.emissive.clone(),
+              intensity: mat.emissiveIntensity ?? 1
+            });
+          }
+          if (on) {
+            mat.emissive.setHex(0xf97316);
+            mat.emissiveIntensity = 0.55;
+          } else {
+            const orig = originalMaterialState.get(mat);
+            mat.emissive.copy(orig.color);
+            mat.emissiveIntensity = orig.intensity;
+          }
+        });
+      });
+    }
+
+    function selectPart(idx) {
+      partsList.forEach((p, i) => {
+        const isSelected = i === idx;
+        setMeshHighlight(p.object, isSelected);
+        p.labelEl.classList.toggle('active', isSelected);
+      });
+      selectedPartIndex = idx;
+      if (idx >= 0 && partsList[idx]) {
+        partInfoName.textContent = partsList[idx].label;
+        partInfoDesc.textContent = partsList[idx].desc;
+        partInfo.classList.add('visible');
+      } else {
+        partInfo.classList.remove('visible');
+      }
+    }
+
+    function setupInspectRig() {
+      inspectScene = new THREE.Scene();
+      inspectScene.background = new THREE.Color(0x10151e);
+      const rect = renderer.domElement.getBoundingClientRect();
+      const aspect = (rect.width || window.innerWidth) / (rect.height || window.innerHeight);
+      inspectCamera = new THREE.PerspectiveCamera(45, aspect, 0.01, 50);
+      inspectCamera.position.set(0.9, 0.6, 1.85);
+
+      controls = new OrbitControls(inspectCamera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.minDistance = 0.5;
+      controls.maxDistance = 6.0;
+      controls.target.set(0, 0, 0);
+      controls.enabled = false;
+    }
+
+    function setMode(nextMode) {
+      activeMode = nextMode;
+      if (nextMode === 'inspect') {
+        inspectScene.add(modelPivot);
+        modelPivot.position.set(0, 0, 0);
+        modelPivot.rotation.set(0, 0, 0);
+        modelPivot.scale.setScalar(1);
+        renderer.setClearColor(0x10151e, 1);
+
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width && rect.height) {
+          inspectCamera.aspect = rect.width / rect.height;
+          inspectCamera.updateProjectionMatrix();
+        }
+
+        controls.enabled = true;
+        controls.update();
+        scanGuide.classList.remove('visible');
+        hudModeLabel.textContent = '3D Inspect Mode (Frozen)';
+        btnMode.textContent = hasCameraSession ? 'Card Mode' : 'AR Camera';
+        btnMode.classList.remove('on');
+      } else {
+        cardRotGroup.add(modelPivot);
+        modelPivot.position.set(0, 0, 0);
+        modelPivot.rotation.set(0, cardSpinY, 0);
+        modelPivot.scale.setScalar(1);
+        renderer.setClearColor(0x000000, 0);
+
+        controls.enabled = false;
+        scanGuide.classList.toggle('visible', !isTargetVisible);
+        hudModeLabel.textContent = isTargetVisible ? 'Locked on Card' : 'Scanning for Card…';
+        btnMode.textContent = 'Inspect Mode';
+        btnMode.classList.add('on');
+      }
+    }
+
+    function updateLabels() {
+      const showLabels = labelsOn && (activeMode === 'inspect' || isTargetVisible);
+      const activeCam = activeMode === 'inspect' ? inspectCamera : arCamera;
+      if (!showLabels || !activeCam || !renderer) {
+        partsList.forEach(p => { p.labelEl.style.display = 'none'; });
+        return;
+      }
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      partsList.forEach(p => {
+        tempVec.copy(p.localAnchor);
+        p.object.localToWorld(tempVec);
+        tempVec.project(activeCam);
+        const onScreen = tempVec.z >= -1 && tempVec.z <= 1 && Math.abs(tempVec.x) <= 1.05 && Math.abs(tempVec.y) <= 1.05;
+        if (!onScreen) {
+          p.labelEl.style.display = 'none';
+          return;
+        }
+        const x = rect.left + (tempVec.x * 0.5 + 0.5) * rect.width;
+        const y = rect.top + (-tempVec.y * 0.5 + 0.5) * rect.height;
+        p.labelEl.style.display = 'block';
+        p.labelEl.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      });
+    }
+
+    function bindCanvasGestures(canvas) {
+      canvas.addEventListener('pointerdown', e => {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size === 1) {
+          pointerDownPos = { x: e.clientX, y: e.clientY };
+          maxDragDist = 0;
+          lastPinchDist = null;
+        }
+      });
+
+      canvas.addEventListener('pointermove', e => {
+        const prev = activePointers.get(e.pointerId);
+        if (!prev) return;
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (pointerDownPos && activePointers.size === 1) {
+          maxDragDist = Math.max(maxDragDist, Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y));
+        }
+
+        // Custom rotate / pinch-zoom while in Card Mode
+        if (activeMode === 'card' && isTargetVisible) {
+          if (activePointers.size === 1) {
+            cardSpinY += dx * 0.01;
+            modelPivot.rotation.y = cardSpinY;
+          } else if (activePointers.size === 2) {
+            const pts = Array.from(activePointers.values());
+            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            if (lastPinchDist !== null && lastPinchDist > 10) {
+              cardZoom = Math.min(2.6, Math.max(0.4, cardZoom * (dist / lastPinchDist)));
+              cardHolder.scale.setScalar(cardBaseScale * cardZoom);
+            }
+            lastPinchDist = dist;
+          }
+        }
+      });
+
+      function onPointerEnd(e) {
+        const wasSingle = activePointers.size === 1;
+        activePointers.delete(e.pointerId);
+        if (activePointers.size < 2) lastPinchDist = null;
+
+        if (wasSingle && maxDragDist < 8 && (activeMode === 'inspect' || isTargetVisible)) {
+          const rect = canvas.getBoundingClientRect();
+          ndcPointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          ndcPointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          const activeCam = activeMode === 'inspect' ? inspectCamera : arCamera;
+          raycaster.setFromCamera(ndcPointer, activeCam);
+          const hits = raycaster.intersectObjects(selectableMeshes, false);
+          if (hits.length > 0) {
+            selectPart(hits[0].object.userData.partIndex);
+          } else {
+            selectPart(-1);
+          }
+        }
+      }
+
+      canvas.addEventListener('pointerup', onPointerEnd);
+      canvas.addEventListener('pointercancel', onPointerEnd);
+    }
+
+    function loadGLB(url) {
+      return new Promise((resolve, reject) => {
+        gltfLoader.load(
+          url,
+          resolve,
+          xhr => {
+            if (xhr.total) {
+              const pct = Math.round((xhr.loaded / xhr.total) * 100);
+              document.getElementById('loading-sub').textContent = `Downloading 3D model… ${pct}%`;
+            }
+          },
+          () => reject(new Error(`Could not load 3D model file at "${url}". Check that it exists and matches the exact filename in cards.json.`))
+        );
+      });
+    }
+
+    async function startARMode() {
+      showScreen(loadingScreen);
+      document.getElementById('loading-title').textContent = 'Starting AR Camera…';
+      document.getElementById('loading-sub').textContent = 'Allow camera access when prompted.';
+
+      try {
+        mindarThree = new MindARThree({
+          container: arContainer,
+          imageTargetSrc: activeCard.target,
+          uiLoading: 'no',
+          uiScanning: 'no'
+        });
+
+        renderer = mindarThree.renderer;
+        arScene = mindarThree.scene;
+        arCamera = mindarThree.camera;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+
+        addStudioLights(arScene, envTex);
+        setupInspectRig();
+        addStudioLights(inspectScene, envTex);
+
+        const gltf = await loadGLB(activeCard.model);
+        buildModelAndParts(gltf, activeCard);
+
+        cardHolder = new THREE.Group();
+        cardRotGroup = new THREE.Group();
+        const rot = activeCard.cardRotation || [90, 0, 0];
+        cardRotGroup.rotation.set(
+          THREE.MathUtils.degToRad(rot[0] || 0),
+          THREE.MathUtils.degToRad(rot[1] || 0),
+          THREE.MathUtils.degToRad(rot[2] || 0)
+        );
+        cardBaseScale = activeCard.cardScale ?? 0.75;
+        cardHolder.scale.setScalar(cardBaseScale);
+        cardHolder.position.set(0, 0, activeCard.cardOffsetZ ?? 0.25);
+        cardRotGroup.add(modelPivot);
+        cardHolder.add(cardRotGroup);
+
+        const anchor = mindarThree.addAnchor(0);
+        anchor.group.add(cardHolder);
+        anchor.onTargetFound = () => {
+          isTargetVisible = true;
+          if (activeMode === 'card') {
+            scanGuide.classList.remove('visible');
+            hudModeLabel.textContent = 'Locked on Card';
+          }
+        };
+        anchor.onTargetLost = () => {
+          isTargetVisible = false;
+          if (activeMode === 'card') {
+            scanGuide.classList.add('visible');
+            hudModeLabel.textContent = 'Scanning for Card…';
+          }
+        };
+
+        await mindarThree.start();
+        hasCameraSession = true;
+        bindCanvasGestures(renderer.domElement);
+
+        hudTitle.textContent = activeCard.title;
+        showScreen(null);
+        hud.classList.add('visible');
+        setMode('card');
+
+        renderer.setAnimationLoop(() => {
+          if (activeMode === 'inspect') {
+            controls.update();
+            renderer.render(inspectScene, inspectCamera);
+          } else {
+            renderer.render(arScene, arCamera);
+          }
+          updateLabels();
+        });
+      } catch (err) {
+        console.warn('AR start failed, falling back to 3D Inspect Mode:', err);
+        if (String(err.message || '').includes('Could not load 3D model')) {
+          showError(err.message);
+          return;
+        }
+        // Clean up any partial MindAR DOM nodes and fall back gracefully to 3D Inspect Mode
+        arContainer.innerHTML = '';
+        await startInspectOnly('Camera unavailable — opened in 3D Inspect Mode.');
+      }
+    }
+
+    async function startInspectOnly(noticeMsg = '') {
+      showScreen(loadingScreen);
+      document.getElementById('loading-title').textContent = 'Loading 3D Model…';
+
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        arContainer.appendChild(renderer.domElement);
+
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+
+        setupInspectRig();
+        addStudioLights(inspectScene, envTex);
+
+        const gltf = await loadGLB(activeCard.model);
+        buildModelAndParts(gltf, activeCard);
+
+        hasCameraSession = false;
+        bindCanvasGestures(renderer.domElement);
+
+        hudTitle.textContent = activeCard.title;
+        showScreen(null);
+        hud.classList.add('visible');
+        setMode('inspect');
+        if (noticeMsg) toast(noticeMsg, 3500);
+
+        window.addEventListener('resize', () => {
+          renderer.setSize(window.innerWidth, window.innerHeight);
+          inspectCamera.aspect = window.innerWidth / window.innerHeight;
+          inspectCamera.updateProjectionMatrix();
+        });
+
+        renderer.setAnimationLoop(() => {
+          controls.update();
+          renderer.render(inspectScene, inspectCamera);
+          updateLabels();
+        });
+      } catch (err) {
+        showError(err.message || 'Failed to initialize 3D viewer.');
+      }
+    }
+
+    // Wire UI controls
+    explodeSlider.addEventListener('input', e => {
+      const val = Number(e.target.value);
+      explodeVal.textContent = `${val}%`;
+      applyExplode(val / 100);
+    });
+
+    btnMode.addEventListener('click', () => {
+      if (!hasCameraSession) {
+        // Reload cleanly into AR camera flow
+        const url = new URL(location.href);
+        url.searchParams.delete('mode');
+        location.href = url.toString();
+        return;
+      }
+      setMode(activeMode === 'card' ? 'inspect' : 'card');
+    });
+
+    btnLabels.addEventListener('click', () => {
+      labelsOn = !labelsOn;
+      btnLabels.textContent = labelsOn ? 'Labels: On' : 'Labels: Off';
+      btnLabels.classList.toggle('on', labelsOn);
+    });
+
+    btnReset.addEventListener('click', () => {
+      explodeSlider.value = '0';
+      explodeVal.textContent = '0%';
+      applyExplode(0);
+      selectPart(-1);
+      cardZoom = 1.0;
+      cardSpinY = 0;
+      if (cardHolder) cardHolder.scale.setScalar(cardBaseScale);
+      if (activeMode === 'card' && modelPivot) modelPivot.rotation.set(0, 0, 0);
+      if (inspectCamera && controls) {
+        inspectCamera.position.set(0.9, 0.6, 1.85);
+        controls.target.set(0, 0, 0);
+        controls.update();
+      }
+    });
+
+    document.getElementById('btn-close-info').addEventListener('click', () => selectPart(-1));
+    document.getElementById('btn-home').addEventListener('click', () => {
+      location.href = location.pathname;
+    });
+    document.getElementById('btn-start-ar').addEventListener('click', startARMode);
+    document.getElementById('btn-start-3d').addEventListener('click', () => startInspectOnly());
+
+    // Boot
+    async function init() {
+      try {
+        const res = await fetch('cards.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        cardsData = await res.json();
+      } catch {
+        showError('Could not load cards.json. Host this folder on GitHub Pages (HTTPS) or a local web server—browsers block loading cards.json directly from file://.');
+        return;
+      }
+
+      const params = new URLSearchParams(location.search);
+      activeCardId = params.get('card');
+
+      if (!activeCardId || !cardsData[activeCardId]) {
+        // Render clickable card directory
+        libraryList.innerHTML = '';
+        Object.entries(cardsData).forEach(([id, c]) => {
+          const a = document.createElement('a');
+          a.className = 'library-item';
+          a.href = `?card=${encodeURIComponent(id)}`;
+          const sm = document.createElement('small');
+          sm.textContent = c.category || 'Engineering';
+          const st = document.createElement('strong');
+          st.textContent = c.title || id;
+          const sp = document.createElement('span');
+          sp.textContent = c.summary || '';
+          a.append(sm, st, sp);
+          libraryList.appendChild(a);
+        });
+        showScreen(libraryScreen);
+        return;
+      }
+
+      activeCard = cardsData[activeCardId];
+      document.title = `${activeCard.title} — AR Viewer`;
+      document.getElementById('splash-cat').textContent = activeCard.category || 'ENGINEERING AR';
+      document.getElementById('splash-title').textContent = activeCard.title;
+      document.getElementById('splash-summary').textContent =
+        activeCard.summary || 'Scan the printed card diagram to inspect the live 3D model.';
+      showScreen(splashScreen);
+    }
+
+    init();
+  </script>
+</body>
+</html>

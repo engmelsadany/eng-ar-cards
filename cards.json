@@ -1,0 +1,38 @@
+{
+  "pump-01": {
+    "title": "Centrifugal Pump Cross-Section",
+    "category": "Pumps & Fluids",
+    "summary": "Converts rotational mechanical energy into fluid pressure and flow.",
+    "model": "models/pump-01.glb",
+    "target": "targets/pump-01.mind",
+    "cardScale": 0.75,
+    "cardOffsetZ": 0.25,
+    "cardRotation": [90, 0, 0],
+    "parts": [
+      {
+        "mesh": "Volute_Casing",
+        "label": "Volute Casing",
+        "explode": [0, 0, 0.35],
+        "desc": "Spiral housing that slows high-velocity fluid and converts it into pressure toward the discharge port."
+      },
+      {
+        "mesh": "Impeller",
+        "label": "Impeller",
+        "explode": [0, 0, 0.12],
+        "desc": "Curved rotating vanes that fling fluid outward from the suction eye using centrifugal force."
+      },
+      {
+        "mesh": "Mechanical_Seal",
+        "label": "Mechanical Seal",
+        "explode": [0, 0, -0.08],
+        "desc": "Prevents pressurized liquid from leaking along the rotating shaft."
+      },
+      {
+        "mesh": "Drive_Shaft",
+        "label": "Drive Shaft",
+        "explode": [0, 0, -0.3],
+        "desc": "Transfers rotational torque from the electric motor directly to the impeller."
+      }
+    ]
+  }
+}

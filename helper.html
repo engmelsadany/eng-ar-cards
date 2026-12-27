@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AR Card Builder — GLB Part Finder & Explode Tuner</title>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0f141d;
+      --panel: #171e2b;
+      --card: #1f293b;
+      --line: rgba(255, 255, 255, 0.14);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #f97316;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 1fr 410px;
+      height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    #viewport {
+      position: relative;
+      height: 100vh;
+      background: radial-gradient(circle at center, #1d2636 0%, #0d121a 80%);
+    }
+    #drop-hint {
+      position: absolute;
+      inset: 24px;
+      border: 2px dashed rgba(255, 255, 255, 0.25);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      pointer-events: none;
+      gap: 8px;
+      padding: 20px;
+    }
+    #drop-hint.hidden { display: none; }
+    #viewport.dragover #drop-hint { border-color: var(--accent); background: rgba(249, 115, 22, 0.08); }
+
+    #vp-bar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: rgba(15, 20, 29, 0.85);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+    }
+    #vp-bar input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+    aside {
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    h2 { margin: 0; font-size: 17px; }
+    h3 { margin: 0 0 8px; font-size: 13px; color: #fdba74; text-transform: uppercase; letter-spacing: 0.04em; }
+
+    .section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    label { font-size: 11px; color: var(--muted); display: block; margin-bottom: 3px; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: #10151e;
+      color: var(--text);
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+
+    .btn {
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); }
+
+    .part-row {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 9px;
+      background: #121824;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .part-row.selected { border-color: var(--accent); }
+    .part-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .part-head code {
+      flex: 1;
+      font-size: 11px;
+      color: #fdba74;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .axis-row {
+      display: grid;
+      grid-template-columns: 16px 1fr 44px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .axis-row input[type="range"] { accent-color: var(--accent); }
+    pre {
+      margin: 0;
+      max-height: 220px;
+      overflow: auto;
+      background: #0b0f16;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #d1fae5;
+    }
+    @media (max-width: 900px) {
+      body { grid-template-columns: 1fr; grid-template-rows: 50vh 50vh; }
+      #viewport, aside { height: 50vh; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="viewport">
+    <div id="drop-hint">
+      <strong>Drop a .glb file here</strong>
+      <span style="font-size:13px;color:#9ca3af;">or use "Choose .glb File" in the panel on the right</span>
+    </div>
+    <div id="vp-bar">
+      <span style="font-size:12px;font-weight:600;">Test Explode</span>
+      <input id="test-explode" type="range" min="0" max="100" value="0" />
+      <span id="test-explode-val" style="width:36px;text-align:right;font-size:12px;color:#fdba74;">0%</span>
+    </div>
+  </div>
+
+  <aside>
+    <h2>GLB Part Finder &amp; Explode Tuner</h2>
+
+    <div class="section">
+      <h3>1. Load 3D Model</h3>
+      <input id="file-input" type="file" accept=".glb" />
+      <div class="grid-2">
+        <div>
+          <label>Part Grouping</label>
+          <select id="group-mode">
+            <option value="top">Top-level parts (recommended)</option>
+            <option value="meshes">All individual meshes</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:flex-end;">
+          <button id="btn-auto-radial" class="btn" style="width:100%;">Auto Radial Spread</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>2. Card Details</h3>
+      <div class="grid-2">
+        <div><label>Card ID (URL slug)</label><input id="meta-id" type="text" value="pump-01" /></div>
+        <div><label>Category</label><input id="meta-cat" type="text" value="Pumps & Fluids" /></div>
+      </div>
+      <div><label>Title</label><input id="meta-title" type="text" value="Centrifugal Pump Cross-Section" /></div>
+      <div><label>Short Summary</label><input id="meta-summary" type="text" value="Converts rotational mechanical energy into fluid pressure and flow." /></div>
+      <div class="grid-3">
+        <div><label>Card Scale</label><input id="meta-scale" type="number" step="0.05" value="0.75" /></div>
+        <div><label>Lift Z</label><input id="meta-offsetz" type="number" step="0.05" value="0.25" /></div>
+        <div>
+          <label>Upright X°</label>
+          <select id="meta-rotx">
+            <option value="90" selected>90° (standard)</option>
+            <option value="0">0°</option>
+            <option value="-90">-90°</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>3. Parts &amp; Explode Vectors</h3>
+      <div style="font-size:11px;color:#9ca3af;">Click a part in 3D or click its name below to highlight it orange. Adjust X/Y/Z sliders to set direction.</div>
+      <div id="parts-container" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <div class="section">
+      <h3>4. Paste Into cards.json</h3>
+      <button id="btn-copy" class="btn btn-primary">Copy cards.json Entry</button>
+      <pre id="json-out">{}</pre>
+    </div>
+  </aside>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const viewport = document.getElementById('viewport');
+    const dropHint = document.getElementById('drop-hint');
+    const testExplode = document.getElementById('test-explode');
+    const testExplodeVal = document.getElementById('test-explode-val');
+    const partsContainer = document.getElementById('parts-container');
+    const jsonOut = document.getElementById('json-out');
+    const groupMode = document.getElementById('group-mode');
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, viewport.clientWidth / viewport.clientHeight, 0.01, 50);
+    camera.position.set(1.0, 0.7, 1.9);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    viewport.appendChild(renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.0));
+    const key = new THREE.DirectionalLight(0xffffff, 1.8);
+    key.position.set(3, 4, 3);
+    scene.add(key);
+
+    const axes = new THREE.AxesHelper(0.6);
+    scene.add(axes);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const loader = new GLTFLoader();
+    const draco = new DRACOLoader();
+    draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+    loader.setDRACOLoader(draco);
+
+    let loadedScene = null;
+    let modelPivot = null;
+    let partItems = [];
+    let selectableMeshes = [];
+    let selectedIdx = -1;
+    const origMatMap = new WeakMap();
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = null;
+
+    function humanize(s) {
+      return (s || 'Part').replace(/[_\-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+    }
+    function hasMesh(obj) {
+      let ok = false;
+      obj.traverse(c => { if (c.isMesh) ok = true; });
+      return ok;
+    }
+
+    function setHighlight(obj, on) {
+      obj.traverse(c => {
+        if (!c.isMesh || !c.material) return;
+        if (!c.userData._cloned) {
+          c.material = Array.isArray(c.material) ? c.material.map(m => m.clone()) : c.material.clone();
+          c.userData._cloned = true;
+        }
+        const mats = Array.isArray(c.material) ? c.material : [c.material];
+        mats.forEach(m => {
+          if (!('emissive' in m)) return;
+          if (!origMatMap.has(m)) {
+            origMatMap.set(m, { color: m.emissive.clone(), intensity: m.emissiveIntensity ?? 1 });
+          }
+          if (on) { m.emissive.setHex(0xf97316); m.emissiveIntensity = 0.6; }
+          else {
+            const o = origMatMap.get(m);
+            m.emissive.copy(o.color);
+            m.emissiveIntensity = o.intensity;
+          }
+        });
+      });
+    }
+
+    function selectPart(idx) {
+      selectedIdx = idx;
+      partItems.forEach((p, i) => {
+        setHighlight(p.obj, i === idx);
+        p.rowEl.classList.toggle('selected', i === idx);
+      });
+      if (idx >= 0 && partItems[idx]) {
+        partItems[idx].rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function applyExplode() {
+      const f = Number(testExplode.value) / 100;
+      const d = new THREE.Vector3();
+      partItems.forEach(p => {
+        d.set(p.explode[0], p.explode[1], p.explode[2]).applyMatrix3(p.invMat3);
+        p.obj.position.copy(p.basePos).addScaledVector(d, f);
+      });
+    }
+
+    function round2(n) { return Math.round(n * 100) / 100; }
+
+    function updateJSON() {
+      const id = (document.getElementById('meta-id').value || 'model-01').trim();
+      const entry = {};
+      entry[id] = {
+        title: document.getElementById('meta-title').value.trim(),
+        category: document.getElementById('meta-cat').value.trim(),
+        summary: document.getElementById('meta-summary').value.trim(),
+        model: `models/${id}.glb`,
+        target: `targets/${id}.mind`,
+        cardScale: Number(document.getElementById('meta-scale').value) || 0.75,
+        cardOffsetZ: Number(document.getElementById('meta-offsetz').value) || 0.25,
+        cardRotation: [Number(document.getElementById('meta-rotx').value) || 90, 0, 0],
+        parts: partItems
+          .filter(p => p.include)
+          .map(p => ({
+            mesh: p.meshName,
+            label: p.label,
+            explode: [round2(p.explode[0]), round2(p.explode[1]), round2(p.explode[2])],
+            desc: p.desc
+          }))
+      };
+      jsonOut.textContent = JSON.stringify(entry, null, 2);
+    }
+
+    function extractParts() {
+      if (!loadedScene || !modelPivot) return;
+      partItems.forEach(p => { p.obj.position.copy(p.basePos); setHighlight(p.obj, false); });
+      partItems = [];
+      selectableMeshes = [];
+      partsContainer.innerHTML = '';
+      modelPivot.updateMatrixWorld(true);
+
+      let objs = [];
+      if (groupMode.value === 'meshes') {
+        loadedScene.traverse(c => { if (c.isMesh) objs.push(c); });
+      } else {
+        objs = loadedScene.children.filter(hasMesh);
+        if (objs.length === 1 && objs[0].children.filter(hasMesh).length > 1) {
+          objs = objs[0].children.filter(hasMesh);
+        }
+      }
+
+      objs.forEach((obj, idx) => {
+        const meshName = obj.name || `Part_${idx + 1}`;
+        const basePos = obj.position.clone();
+        const invParent = new THREE.Matrix4().copy(obj.parent.matrixWorld).invert();
+        const invMat3 = new THREE.Matrix3().setFromMatrix4(invParent);
+
+        const pBox = new THREE.Box3().setFromObject(obj);
+        const center = pBox.getCenter(new THREE.Vector3());
+        const radial = center.lengthSq() > 0.0001
+          ? center.clone().normalize().multiplyScalar(0.35)
+          : new THREE.Vector3(0, 0.2, 0);
+
+        obj.traverse(c => {
+          if (c.isMesh) {
+            c.userData.pIdx = idx;
+            selectableMeshes.push(c);
+          }
+        });
+
+        const item = {
+          obj,
+          meshName,
+          include: true,
+          label: humanize(meshName),
+          desc: 'Describe what this part does.',
+          explode: [0, 0, 0],
+          radial: [round2(radial.x), round2(radial.y), round2(radial.z)],
+          basePos,
+          invMat3,
+          rowEl: null,
+          sliders: []
+        };
+
+        const row = document.createElement('div');
+        row.className = 'part-row';
+        row.innerHTML = `
+          <div class="part-head">
+            <input type="checkbox" checked />
+            <code title="Click to highlight"></code>
+          </div>
+          <input class="inp-label" type="text" placeholder="Display Label" />
+          <input class="inp-desc" type="text" placeholder="Short English description" />
+          <div class="axis-row"><span>X</span><input class="ax-x" type="range" min="-1" max="1" step="0.02" value="0" /><span class="val-x">0</span></div>
+          <div class="axis-row"><span>Y</span><input class="ax-y" type="range" min="-1" max="1" step="0.02" value="0" /><span class="val-y">0</span></div>
+          <div class="axis-row"><span>Z</span><input class="ax-z" type="range" min="-1" max="1" step="0.02" value="0" /><span class="val-z">0</span></div>
+        `;
+        row.querySelector('code').textContent = meshName;
+        row.querySelector('.inp-label').value = item.label;
+        row.querySelector('.inp-desc').value = item.desc;
+
+        row.querySelector('code').addEventListener('click', () => selectPart(idx));
+        row.querySelector('input[type="checkbox"]').addEventListener('change', e => {
+          item.include = e.target.checked;
+          updateJSON();
+        });
+        row.querySelector('.inp-label').addEventListener('input', e => { item.label = e.target.value; updateJSON(); });
+        row.querySelector('.inp-desc').addEventListener('input', e => { item.desc = e.target.value; updateJSON(); });
+
+        ['x', 'y', 'z'].forEach((ax, axIdx) => {
+          const sl = row.querySelector(`.ax-${ax}`);
+          const vl = row.querySelector(`.val-${ax}`);
+          sl.addEventListener('input', e => {
+            const v = Number(e.target.value);
+            item.explode[axIdx] = v;
+            vl.textContent = v.toFixed(2);
+            applyExplode();
+            updateJSON();
+          });
+          item.sliders.push({ sl, vl });
+        });
+
+        item.rowEl = row;
+        partItems.push(item);
+        partsContainer.appendChild(row);
+      });
+
+      applyExplode();
+      updateJSON();
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      const slug = file.name.replace(/\.glb$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+      document.getElementById('meta-id').value = slug;
+      document.getElementById('meta-title').value = humanize(slug);
+
+      const buffer = await file.arrayBuffer();
+      loader.parse(buffer, '', gltf => {
+        if (modelPivot) scene.remove(modelPivot);
+        loadedScene = gltf.scene;
+        modelPivot = new THREE.Group();
+
+        const box = new THREE.Box3().setFromObject(loadedScene);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const scale = 1 / (Math.max(size.x, size.y, size.z) || 1);
+
+        const normRoot = new THREE.Group();
+        normRoot.scale.setScalar(scale);
+        normRoot.position.copy(center).multiplyScalar(-scale);
+        normRoot.add(loadedScene);
+        modelPivot.add(normRoot);
+        scene.add(modelPivot);
+
+        dropHint.classList.add('hidden');
+        extractParts();
+      }, err => {
+        alert('Could not read that .glb file. Make sure it is a valid binary glTF (.glb).');
+        console.error(err);
+      });
+    }
+
+    document.getElementById('file-input').addEventListener('change', e => handleFile(e.target.files[0]));
+    viewport.addEventListener('dragover', e => { e.preventDefault(); viewport.classList.add('dragover'); });
+    viewport.addEventListener('dragleave', () => viewport.classList.remove('dragover'));
+    viewport.addEventListener('drop', e => {
+      e.preventDefault();
+      viewport.classList.remove('dragover');
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    groupMode.addEventListener('change', extractParts);
+    testExplode.addEventListener('input', e => {
+      testExplodeVal.textContent = `${e.target.value}%`;
+      applyExplode();
+    });
+
+    document.getElementById('btn-auto-radial').addEventListener('click', () => {
+      partItems.forEach(item => {
+        item.explode = [...item.radial];
+        item.sliders.forEach((s, i) => {
+          s.sl.value = String(item.explode[i]);
+          s.vl.textContent = item.explode[i].toFixed(2);
+        });
+      });
+      if (Number(testExplode.value) === 0) {
+        testExplode.value = '100';
+        testExplodeVal.textContent = '100%';
+      }
+      applyExplode();
+      updateJSON();
+    });
+
+    ['meta-id', 'meta-cat', 'meta-title', 'meta-summary', 'meta-scale', 'meta-offsetz', 'meta-rotx']
+      .forEach(id => document.getElementById(id).addEventListener('input', updateJSON));
+
+    document.getElementById('btn-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(jsonOut.textContent);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = jsonOut.textContent;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      const btn = document.getElementById('btn-copy');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy cards.json Entry'; }, 1600);
+    });
+
+    renderer.domElement.addEventListener('pointerdown', e => { downPos = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!downPos || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+      pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(selectableMeshes, false);
+      if (hits.length > 0) selectPart(hits[0].object.userData.pIdx);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = viewport.clientWidth / viewport.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    });
+
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
