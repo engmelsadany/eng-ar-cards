@@ -34,9 +34,13 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
+      overscroll-behavior: none;
       background: var(--bg);
       color: var(--text);
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     #ar-container {
@@ -49,7 +53,8 @@
       touch-action: none;
     }
 
-    #ar-container canvas {
+    #ar-container canvas,
+    #ar-container video {
       touch-action: none;
     }
 
@@ -66,6 +71,9 @@
       background: radial-gradient(circle at top, #1f293b 0%, #0d121a 70%);
       text-align: center;
       overflow-y: auto;
+      touch-action: auto;
+      user-select: auto;
+      -webkit-user-select: auto;
     }
     .overlay-screen.visible { display: flex; }
 
@@ -206,6 +214,55 @@
       backdrop-filter: blur(8px);
     }
 
+    /* One-hand AR rotate / zoom toolbar (right edge, Card Mode only) */
+    #ar-tools {
+      position: fixed;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 26;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(10px);
+      pointer-events: auto;
+    }
+    #ar-tools.visible { display: flex; }
+    .tool-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .tool-btn:active { background: rgba(255, 255, 255, 0.2); }
+    .tool-btn.on {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    #zoom-badge {
+      font-size: 10px;
+      font-weight: 700;
+      color: #fdba74;
+      padding: 2px 0;
+      min-width: 36px;
+      text-align: center;
+    }
+
     /* HUD */
     #hud {
       position: fixed;
@@ -314,6 +371,7 @@
       flex: 1;
       accent-color: var(--accent);
       height: 24px;
+      touch-action: pan-x;
     }
     #explode-val {
       width: 38px;
@@ -351,6 +409,7 @@
       border: 1px solid var(--line);
       font-size: 12px;
       white-space: nowrap;
+      pointer-events: none;
     }
     #toast.visible { display: block; }
   </style>
@@ -363,6 +422,14 @@
   <div id="scan-guide">
     <div class="reticle"></div>
     <div class="scan-pill">Point camera at the printed card diagram</div>
+  </div>
+
+  <!-- One-hand Zoom / Auto-Spin toolbar in AR Camera Mode -->
+  <div id="ar-tools" aria-label="AR Rotate and Zoom Controls">
+    <button id="btn-zoom-in" class="tool-btn" type="button" title="Zoom In">+</button>
+    <div id="zoom-badge">100%</div>
+    <button id="btn-zoom-out" class="tool-btn" type="button" title="Zoom Out">&minus;</button>
+    <button id="btn-spin" class="tool-btn" type="button" title="Toggle Auto-Spin">&#8635;</button>
   </div>
 
   <!-- Library screen (shown when URL has no ?card= parameter) -->
@@ -453,6 +520,11 @@
     const arContainer = document.getElementById('ar-container');
     const labelsLayer = document.getElementById('labels-layer');
     const scanGuide = document.getElementById('scan-guide');
+    const arTools = document.getElementById('ar-tools');
+    const zoomBadge = document.getElementById('zoom-badge');
+    const btnZoomIn = document.getElementById('btn-zoom-in');
+    const btnZoomOut = document.getElementById('btn-zoom-out');
+    const btnSpin = document.getElementById('btn-spin');
     const libraryScreen = document.getElementById('library-screen');
     const libraryList = document.getElementById('library-list');
     const splashScreen = document.getElementById('splash-screen');
@@ -481,6 +553,7 @@
     let isTargetVisible = false;
     let labelsOn = true;
     let selectedPartIndex = -1;
+    let gesturesBound = false;
 
     // Three.js state
     let mindarThree = null;
@@ -493,20 +566,34 @@
     let cardHolder = null;
     let cardRotGroup = null;
     let modelPivot = null;
-    let partsList = []; // { object, label, desc, offset, basePos, invMat3, localAnchor, labelEl }
+    let partsList = [];
     let selectableMeshes = [];
     let cardBaseScale = 0.75;
     let cardZoom = 1.0;
     let cardSpinY = 0;
+    let cardTiltX = 0;
+    let autoSpin = false;
+    let lastFrameTime = performance.now();
+
+    const MIN_ZOOM = 0.25;
+    const MAX_ZOOM = 4.0;
+    const ROTATE_SPEED = 0.011;
 
     const originalMaterialState = new WeakMap();
-    const activePointers = new Map();
-    let pointerDownPos = null;
-    let maxDragDist = 0;
-    let lastPinchDist = null;
     const raycaster = new THREE.Raycaster();
     const ndcPointer = new THREE.Vector2();
     const tempVec = new THREE.Vector3();
+
+    // Touch & mouse tracking state
+    let lastTouch = null;
+    let touchStartPos = null;
+    let touchMoved = 0;
+    let isMultiTouch = false;
+    let lastPinchDist = null;
+    let isMouseDown = false;
+    let lastMouse = null;
+    let mouseStartPos = null;
+    let mouseMoved = 0;
 
     const gltfLoader = new GLTFLoader();
     const dracoLoader = new DRACOLoader();
@@ -522,11 +609,12 @@
       errorMsg.textContent = message;
       hud.classList.remove('visible');
       scanGuide.classList.remove('visible');
+      arTools.classList.remove('visible');
       showScreen(errorScreen);
     }
 
     let toastTimer = null;
-    function toast(msg, ms = 2600) {
+    function toast(msg, ms = 2800) {
       toastEl.textContent = msg;
       toastEl.classList.add('visible');
       clearTimeout(toastTimer);
@@ -572,6 +660,18 @@
       return has;
     }
 
+    function applyCardTransform() {
+      cardZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cardZoom));
+      if (cardHolder) cardHolder.scale.setScalar(cardBaseScale * cardZoom);
+      if (activeMode === 'card' && modelPivot) {
+        modelPivot.rotation.order = 'XYZ';
+        modelPivot.rotation.x = cardTiltX;
+        modelPivot.rotation.y = cardSpinY;
+        modelPivot.rotation.z = 0;
+      }
+      zoomBadge.textContent = `${Math.round(cardZoom * 100)}%`;
+    }
+
     function buildModelAndParts(gltf, card) {
       modelPivot = new THREE.Group();
 
@@ -589,7 +689,6 @@
       modelPivot.add(normRoot);
       modelPivot.updateMatrixWorld(true);
 
-      // Build parts list from cards.json, or auto-detect top-level parts if omitted
       partsList = [];
       selectableMeshes = [];
       labelsLayer.innerHTML = '';
@@ -607,7 +706,6 @@
         });
       }
 
-      // Fallback auto-radial explode if no configured parts matched
       if (partsList.length === 0) {
         let candidates = gltf.scene.children.filter(objectHasMesh);
         if (candidates.length === 1 && candidates[0].children.filter(objectHasMesh).length > 1) {
@@ -718,6 +816,22 @@
       }
     }
 
+    function pickPartAt(clientX, clientY) {
+      if (!renderer || (activeMode === 'card' && !isTargetVisible)) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      ndcPointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ndcPointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      const activeCam = activeMode === 'inspect' ? inspectCamera : arCamera;
+      raycaster.setFromCamera(ndcPointer, activeCam);
+      const hits = raycaster.intersectObjects(selectableMeshes, false);
+      if (hits.length > 0) {
+        selectPart(hits[0].object.userData.partIndex);
+      } else {
+        selectPart(-1);
+      }
+    }
+
     function setupInspectRig() {
       inspectScene = new THREE.Scene();
       inspectScene.background = new THREE.Color(0x10151e);
@@ -753,19 +867,21 @@
         controls.enabled = true;
         controls.update();
         scanGuide.classList.remove('visible');
+        arTools.classList.remove('visible');
         hudModeLabel.textContent = '3D Inspect Mode (Frozen)';
         btnMode.textContent = hasCameraSession ? 'Card Mode' : 'AR Camera';
         btnMode.classList.remove('on');
       } else {
         cardRotGroup.add(modelPivot);
         modelPivot.position.set(0, 0, 0);
-        modelPivot.rotation.set(0, cardSpinY, 0);
         modelPivot.scale.setScalar(1);
+        applyCardTransform();
         renderer.setClearColor(0x000000, 0);
 
         controls.enabled = false;
         scanGuide.classList.toggle('visible', !isTargetVisible);
-        hudModeLabel.textContent = isTargetVisible ? 'Locked on Card' : 'Scanning for Card…';
+        arTools.classList.add('visible');
+        hudModeLabel.textContent = isTargetVisible ? 'Drag: rotate • Pinch: zoom' : 'Scanning for Card…';
         btnMode.textContent = 'Inspect Mode';
         btnMode.classList.add('on');
       }
@@ -796,67 +912,181 @@
       });
     }
 
-    function bindCanvasGestures(canvas) {
-      canvas.addEventListener('pointerdown', e => {
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (activePointers.size === 1) {
-          pointerDownPos = { x: e.clientX, y: e.clientY };
-          maxDragDist = 0;
+    function touchDistance(t0, t1) {
+      return Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+    }
+
+    function stopAutoSpin() {
+      if (autoSpin) {
+        autoSpin = false;
+        btnSpin.classList.remove('on');
+      }
+    }
+
+    function bindGestures() {
+      if (gesturesBound) return;
+      gesturesBound = true;
+
+      // Mobile touch events (bound to arContainer so MindAR's video/canvas wrapper never blocks them)
+      arContainer.addEventListener('touchstart', e => {
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          lastTouch = { x: t.clientX, y: t.clientY };
+          touchStartPos = { x: t.clientX, y: t.clientY };
+          touchMoved = 0;
           lastPinchDist = null;
-        }
-      });
-
-      canvas.addEventListener('pointermove', e => {
-        const prev = activePointers.get(e.pointerId);
-        if (!prev) return;
-        const dx = e.clientX - prev.x;
-        const dy = e.clientY - prev.y;
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-        if (pointerDownPos && activePointers.size === 1) {
-          maxDragDist = Math.max(maxDragDist, Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y));
-        }
-
-        // Custom rotate / pinch-zoom while in Card Mode
-        if (activeMode === 'card' && isTargetVisible) {
-          if (activePointers.size === 1) {
-            cardSpinY += dx * 0.01;
-            modelPivot.rotation.y = cardSpinY;
-          } else if (activePointers.size === 2) {
-            const pts = Array.from(activePointers.values());
-            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-            if (lastPinchDist !== null && lastPinchDist > 10) {
-              cardZoom = Math.min(2.6, Math.max(0.4, cardZoom * (dist / lastPinchDist)));
-              cardHolder.scale.setScalar(cardBaseScale * cardZoom);
-            }
-            lastPinchDist = dist;
+          if (!isMultiTouch && activeMode === 'card') {
+            // Keep smooth manual control ready
           }
+        } else if (e.touches.length >= 2) {
+          isMultiTouch = true;
+          lastPinchDist = touchDistance(e.touches[0], e.touches[1]);
         }
-      });
+      }, { passive: true });
 
-      function onPointerEnd(e) {
-        const wasSingle = activePointers.size === 1;
-        activePointers.delete(e.pointerId);
-        if (activePointers.size < 2) lastPinchDist = null;
-
-        if (wasSingle && maxDragDist < 8 && (activeMode === 'inspect' || isTargetVisible)) {
-          const rect = canvas.getBoundingClientRect();
-          ndcPointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-          ndcPointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-          const activeCam = activeMode === 'inspect' ? inspectCamera : arCamera;
-          raycaster.setFromCamera(ndcPointer, activeCam);
-          const hits = raycaster.intersectObjects(selectableMeshes, false);
-          if (hits.length > 0) {
-            selectPart(hits[0].object.userData.partIndex);
-          } else {
-            selectPart(-1);
+      arContainer.addEventListener('touchmove', e => {
+        if (activeMode !== 'card') {
+          if (touchStartPos && e.touches.length === 1) {
+            const t = e.touches[0];
+            touchMoved = Math.max(touchMoved, Math.hypot(t.clientX - touchStartPos.x, t.clientY - touchStartPos.y));
           }
+          return;
+        }
+
+        // Prevent page scrolling, pull-to-refresh, and browser pinch-zoom inside AR Camera Mode
+        e.preventDefault();
+
+        if (e.touches.length === 1 && !isMultiTouch) {
+          const t = e.touches[0];
+          if (lastTouch) {
+            const dx = t.clientX - lastTouch.x;
+            const dy = t.clientY - lastTouch.y;
+            if (Math.hypot(dx, dy) > 1) stopAutoSpin();
+            cardSpinY += dx * ROTATE_SPEED;
+            cardTiltX = Math.max(-Math.PI, Math.min(Math.PI, cardTiltX + dy * ROTATE_SPEED));
+            applyCardTransform();
+          }
+          if (touchStartPos) {
+            touchMoved = Math.max(touchMoved, Math.hypot(t.clientX - touchStartPos.x, t.clientY - touchStartPos.y));
+          }
+          lastTouch = { x: t.clientX, y: t.clientY };
+        } else if (e.touches.length >= 2) {
+          isMultiTouch = true;
+          const dist = touchDistance(e.touches[0], e.touches[1]);
+          if (lastPinchDist !== null && lastPinchDist > 8) {
+            cardZoom *= dist / lastPinchDist;
+            applyCardTransform();
+          }
+          lastPinchDist = dist;
+        }
+      }, { passive: false });
+
+      function onTouchEnd(e) {
+        if (e.touches.length === 1) {
+          lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          lastPinchDist = null;
+        } else if (e.touches.length >= 2) {
+          lastPinchDist = touchDistance(e.touches[0], e.touches[1]);
+        } else {
+          if (!isMultiTouch && touchMoved < 10 && e.changedTouches.length > 0) {
+            const t = e.changedTouches[0];
+            pickPartAt(t.clientX, t.clientY);
+          }
+          lastTouch = null;
+          touchStartPos = null;
+          lastPinchDist = null;
+          isMultiTouch = false;
         }
       }
+      arContainer.addEventListener('touchend', onTouchEnd, { passive: true });
+      arContainer.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
-      canvas.addEventListener('pointerup', onPointerEnd);
-      canvas.addEventListener('pointercancel', onPointerEnd);
+      // Desktop mouse drag + wheel zoom in AR Camera Mode
+      arContainer.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        isMouseDown = true;
+        lastMouse = { x: e.clientX, y: e.clientY };
+        mouseStartPos = { x: e.clientX, y: e.clientY };
+        mouseMoved = 0;
+      });
+
+      window.addEventListener('mousemove', e => {
+        if (!isMouseDown || !lastMouse) return;
+        const dx = e.clientX - lastMouse.x;
+        const dy = e.clientY - lastMouse.y;
+        lastMouse = { x: e.clientX, y: e.clientY };
+        if (mouseStartPos) {
+          mouseMoved = Math.max(mouseMoved, Math.hypot(e.clientX - mouseStartPos.x, e.clientY - mouseStartPos.y));
+        }
+        if (activeMode === 'card') {
+          if (Math.hypot(dx, dy) > 1) stopAutoSpin();
+          cardSpinY += dx * ROTATE_SPEED;
+          cardTiltX = Math.max(-Math.PI, Math.min(Math.PI, cardTiltX + dy * ROTATE_SPEED));
+          applyCardTransform();
+        }
+      });
+
+      window.addEventListener('mouseup', e => {
+        if (!isMouseDown) return;
+        isMouseDown = false;
+        lastMouse = null;
+        if (mouseMoved < 6) {
+          pickPartAt(e.clientX, e.clientY);
+        }
+      });
+
+      arContainer.addEventListener('wheel', e => {
+        if (activeMode !== 'card') return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        cardZoom *= factor;
+        applyCardTransform();
+      }, { passive: false });
     }
+
+    function bindHoldButton(btn, tapFn, holdFn) {
+      let delayTimer = null;
+      let repeatTimer = null;
+      let active = false;
+
+      const stop = () => {
+        active = false;
+        clearTimeout(delayTimer);
+        clearInterval(repeatTimer);
+      };
+
+      btn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (active) return;
+        active = true;
+        tapFn();
+        delayTimer = setTimeout(() => {
+          if (!active) return;
+          repeatTimer = setInterval(holdFn, 70);
+        }, 280);
+      });
+
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => btn.addEventListener(ev, stop));
+      window.addEventListener('blur', stop);
+    }
+
+    bindHoldButton(
+      btnZoomIn,
+      () => { cardZoom *= 1.15; applyCardTransform(); },
+      () => { cardZoom *= 1.07; applyCardTransform(); }
+    );
+    bindHoldButton(
+      btnZoomOut,
+      () => { cardZoom /= 1.15; applyCardTransform(); },
+      () => { cardZoom /= 1.07; applyCardTransform(); }
+    );
+
+    btnSpin.addEventListener('click', e => {
+      e.stopPropagation();
+      autoSpin = !autoSpin;
+      btnSpin.classList.toggle('on', autoSpin);
+    });
 
     function loadGLB(url) {
       return new Promise((resolve, reject) => {
@@ -924,7 +1154,7 @@
           isTargetVisible = true;
           if (activeMode === 'card') {
             scanGuide.classList.remove('visible');
-            hudModeLabel.textContent = 'Locked on Card';
+            hudModeLabel.textContent = 'Drag: rotate • Pinch: zoom';
           }
         };
         anchor.onTargetLost = () => {
@@ -937,18 +1167,27 @@
 
         await mindarThree.start();
         hasCameraSession = true;
-        bindCanvasGestures(renderer.domElement);
+        bindGestures();
 
         hudTitle.textContent = activeCard.title;
         showScreen(null);
         hud.classList.add('visible');
         setMode('card');
+        lastFrameTime = performance.now();
 
         renderer.setAnimationLoop(() => {
+          const now = performance.now();
+          const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
+          lastFrameTime = now;
+
           if (activeMode === 'inspect') {
             controls.update();
             renderer.render(inspectScene, inspectCamera);
           } else {
+            if (autoSpin && modelPivot) {
+              cardSpinY += dt * 0.8;
+              applyCardTransform();
+            }
             renderer.render(arScene, arCamera);
           }
           updateLabels();
@@ -959,7 +1198,6 @@
           showError(err.message);
           return;
         }
-        // Clean up any partial MindAR DOM nodes and fall back gracefully to 3D Inspect Mode
         arContainer.innerHTML = '';
         await startInspectOnly('Camera unavailable — opened in 3D Inspect Mode.');
       }
@@ -988,7 +1226,7 @@
         buildModelAndParts(gltf, activeCard);
 
         hasCameraSession = false;
-        bindCanvasGestures(renderer.domElement);
+        bindGestures();
 
         hudTitle.textContent = activeCard.title;
         showScreen(null);
@@ -1021,7 +1259,6 @@
 
     btnMode.addEventListener('click', () => {
       if (!hasCameraSession) {
-        // Reload cleanly into AR camera flow
         const url = new URL(location.href);
         url.searchParams.delete('mode');
         location.href = url.toString();
@@ -1043,8 +1280,9 @@
       selectPart(-1);
       cardZoom = 1.0;
       cardSpinY = 0;
-      if (cardHolder) cardHolder.scale.setScalar(cardBaseScale);
-      if (activeMode === 'card' && modelPivot) modelPivot.rotation.set(0, 0, 0);
+      cardTiltX = 0;
+      stopAutoSpin();
+      applyCardTransform();
       if (inspectCamera && controls) {
         inspectCamera.position.set(0.9, 0.6, 1.85);
         controls.target.set(0, 0, 0);
@@ -1074,7 +1312,6 @@
       activeCardId = params.get('card');
 
       if (!activeCardId || !cardsData[activeCardId]) {
-        // Render clickable card directory
         libraryList.innerHTML = '';
         Object.entries(cardsData).forEach(([id, c]) => {
           const a = document.createElement('a');
