@@ -14,8 +14,8 @@
     ],
     "parts": [
       {
-        "mesh": "Cylinder",
-        "label": "Cylinder",
+        "mesh": "Gear-01",
+        "label": "Gear-01",
         "explode": [
           0,
           0,
